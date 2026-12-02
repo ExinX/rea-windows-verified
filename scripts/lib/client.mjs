@@ -16,8 +16,9 @@ export function checkResult(result) {
   return result;
 }
 export class Client {
-  constructor(command, args, env, record, timeout = 900000) {
+  constructor(command, args, env, record, timeout = 900000, detailed = false) {
     this.record = record; this.timeout = timeout; this.pending = new Map(); this.next = 1;
+    this.detailed = detailed;
     this.child = spawn(command, args, { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     let buffer = '';
     this.child.stdout.on('data', d => {
@@ -31,21 +32,32 @@ export class Client {
         if (p) { this.pending.delete(m.id); m.error ? p.reject(new Error(JSON.stringify(m.error))) : p.resolve(m.result); }
       }
     });
-    this.child.stderr.on('data', d => record({ type: 'stderr', text: d.toString() }));
+    if (detailed) this.child.stderr.on('data', d => record({ type: 'stderr', text: d.toString() }));
+    else this.child.stderr.resume();
     this.child.on('error', e => { this.closed = e; this.fail(e); });
     this.child.on('exit', (code, signal) => { this.closed = new Error(`Server exited: ${code}/${signal}`); this.fail(this.closed); });
+    this.child.once('close', () => { this.finished = true; });
     this.child.stdin.on('error', e => this.fail(e));
   }
   fail(e) { for (const p of this.pending.values()) p.reject(e); this.pending.clear(); }
   rpc(method, params) {
     if (this.closed) return Promise.reject(this.closed);
     const id = this.next++;
-    this.record({ type: 'request', id, method, params });
+    const tool = method === 'tools/call' ? params?.name : undefined;
+    this.record({ type: 'request', id, method, tool, ...(this.detailed ? { params } : {}) });
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { this.pending.delete(id); reject(new Error(`Timeout: ${method}`)); }, this.timeout);
       this.pending.set(id, {
-        resolve: result => { clearTimeout(timer); this.record({ type: 'response', id, result }); resolve(result); },
-        reject: error => { clearTimeout(timer); this.record({ type: 'error', id, message: error.message }); reject(error); }
+        resolve: result => {
+          clearTimeout(timer);
+          this.record({ type: 'response', id, ...(this.detailed ? { result } : {}) });
+          resolve(result);
+        },
+        reject: error => {
+          clearTimeout(timer);
+          this.record({ type: 'error', id, ...(this.detailed ? { message: error.message } : {}) });
+          reject(error);
+        }
       });
       this.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
     });
@@ -54,10 +66,10 @@ export class Client {
   async call(name, args = {}) { return checkResult(await this.rpc('tools/call', { name, arguments: args })); }
   async close() {
     this.child.stdin.end();
-    if (this.closed) return;
+    if (this.finished) return;
     await new Promise(resolve => {
       const timer = setTimeout(() => { this.child.kill(); resolve(); }, 1500);
-      this.child.once('exit', () => { clearTimeout(timer); resolve(); });
+      this.child.once('close', () => { clearTimeout(timer); resolve(); });
     });
   }
 }

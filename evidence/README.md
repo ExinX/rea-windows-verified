@@ -11,9 +11,10 @@ partly truncated observations, not results from the revised checks.
 | wincheck.txt | 6.5.0 | Compatible packet provider and WASM inspection PASS excerpts; comparison failed input validation. |
 | doctor-final2.txt | CLI 6.8.0; live server unknown | Configuration/readiness report with catalog count 229; not proof all tools executed successfully. |
 
-New checks write unique, complete JSONL transcripts under `evidence/runs/`,
-including server version, requests, responses, errors, stderr and final status.
-Keep these files locally; review before sharing because target data can be sensitive.
+New checks write unique JSONL summaries under `evidence/runs/`, including the
+server version, tool names, and final status. Add `--full-evidence` to save a
+complete transcript in the private `~/.rea-evidence/` directory. Review full
+transcripts before sharing because target data can be sensitive.
 No new Windows verification is claimed until the checks are run on Windows with
 real providers and fixtures. A self-comparison only tests the comparison path;
 it does not establish compatibility between different modules.
