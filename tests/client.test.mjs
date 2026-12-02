@@ -17,7 +17,7 @@ test('evidence is parsed in full', () => {
 test('transport preserves response, rejects RPC errors, and handles server exit', async () => {
   const events=[];
   const code = `let b=''; process.stdin.on('data',d=>{b+=d;let i;while((i=b.indexOf('\\n'))>=0){const m=JSON.parse(b.slice(0,i));b=b.slice(i+1);if(m.method==='exit')process.exit(2);else console.log(JSON.stringify({jsonrpc:'2.0',id:m.id,...(m.method==='error'?{error:{code:-1,message:'bad'}}:{result:{content:[{type:'text',text:'x'.repeat(20000)}]}})}));}});`;
-  const c=new Client(process.execPath,['-e',code],process.env,e=>events.push(e),2000);
+  const c=new Client(process.execPath,['-e',code],process.env,e=>events.push(e),2000,true);
   try {
     assert.equal((await c.call('ok')).content[0].text.length,20000);
     await assert.rejects(c.rpc('error',{}),/bad/);

@@ -1,17 +1,19 @@
-import { readFileSync, mkdirSync, appendFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { resolve, join } from 'node:path';
-import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { Client, dataOf, availability } from './lib/client.mjs';
+import { openEvidence } from './lib/evidence.mjs';
 export async function run(mode, argv = process.argv.slice(2)) {
   const opts = {};
   for (let i = 0; i < argv.length; i++) {
     if (!argv[i].startsWith('--')) { opts.target ||= argv[i]; continue; }
     const key = argv[i].slice(2);
+    if (key === 'full-evidence') { opts.fullEvidence = true; continue; }
     if (!['config','version','entry','target','apk','pcap','wasm','wasm-right','output','timeout'].includes(key) || !argv[i+1]) throw new Error(`Invalid option: ${argv[i]}`);
     opts[key] = argv[++i];
   }
+  if (opts.fullEvidence && opts.output) throw new Error('--full-evidence uses the private evidence directory and cannot be combined with --output');
   if (opts.timeout && (!Number.isFinite(Number(opts.timeout)) || Number(opts.timeout) <= 0)) throw new Error('--timeout must be a positive finite number');
   let env = { ...process.env }, command, args;
   if (mode === 'restart') {
@@ -35,28 +37,41 @@ export async function run(mode, argv = process.argv.slice(2)) {
     command = process.platform === 'win32' ? (process.env.ComSpec || 'cmd.exe') : 'npx';
     args = process.platform === 'win32' ? ['/d','/c','npx','-y',`rea-agents@${version}`,'mcp'] : ['-y',`rea-agents@${version}`,'mcp'];
   }
-  const out = resolve(opts.output || 'evidence/runs'); mkdirSync(out, { recursive: true });
-  const file = join(out, `${new Date().toISOString().replace(/[:.]/g,'-')}-${mode}-${randomUUID()}.jsonl`);
-  const record = event => appendFileSync(file, JSON.stringify({ time: new Date().toISOString(), ...event }) + '\n');
-  record({ type: 'run', mode, requestedVersion: version, platform: process.platform, arch: process.arch, node: process.version });
-  const client = new Client(command, args, env, record, opts.timeout ? Number(opts.timeout) : 900000);
+  const evidence = openEvidence(mode, opts.output, opts.fullEvidence);
+  const { record } = evidence;
+  let client;
   let failures = 0;
   try {
+    record({ type: 'run', mode, requestedVersion: version, platform: process.platform, arch: process.arch, node: process.version });
+    client = new Client(command, args, env, record, opts.timeout ? Number(opts.timeout) : undefined, opts.fullEvidence);
     const init = await client.rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'rea-windows-doctor', version: '1.0.0' } });
-    record({ type: 'identity', server: init.serverInfo, protocol: init.protocolVersion });
-    console.log('Server:', JSON.stringify(init.serverInfo));
-    if (!init.serverInfo?.version) throw new Error('Server did not report its version');
-    if (!['configured','entry'].includes(version) && init.serverInfo.version !== version) throw new Error(`Requested ${version}, connected to ${init.serverInfo.version}`);
+    const reported = init.serverInfo?.version;
+    const reportedVersion = typeof reported === 'string' && /^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(reported) ? reported : null;
+    record({ type: 'identity', version: reportedVersion, ...(opts.fullEvidence ? { server: init.serverInfo, protocol: init.protocolVersion } : {}) });
+    console.log('Server version:', reportedVersion || 'unrecognized');
+    if (!reported) throw new Error('Server did not report its version');
+    if (!['configured','entry'].includes(version) && reported !== version) throw new Error(`Requested ${version}, connected to ${reported}`);
     client.notify('notifications/initialized');
     const tools = await client.rpc('tools/list', {});
     if (!Array.isArray(tools.tools)) throw new Error('Missing tool catalog');
     console.log('Advertised tools:', tools.tools.length);
-    const attempt = async (name, fn) => { try { await fn(); console.log('PASS:', name); } catch (e) { failures++; record({ type: 'check-failed', name, message: e.message }); console.error('FAIL:', name, e.message); } };
+    const attempt = async (name, fn) => {
+      try {
+        await fn();
+        console.log('PASS:', name);
+      } catch (e) {
+        failures++;
+        record({ type: 'check-failed', name, ...(opts.fullEvidence ? { message: e.message } : {}) });
+        console.error('FAIL:', name);
+      }
+    };
     const required = key => { if (!opts[key]) throw new Error(`Supply --${key} with an existing fixture path`); return resolve(opts[key]); };
     if (mode === 'audit') {
       const rows = availability(tools.tools.map(t => t.name), dataOf(await client.call('binary_session')));
-      record({ type: 'availability', rows });
-      for (const state of ['available','unavailable','unknown']) console.log(`${state}:`, rows.filter(r => r.state === state).length);
+      const counts = { available: 0, unavailable: 0, unknown: 0 };
+      for (const row of rows) counts[row.state]++;
+      record({ type: 'availability', counts, ...(opts.fullEvidence ? { rows } : {}) });
+      for (const [state, count] of Object.entries(counts)) console.log(`${state}:`, count);
       console.log('Availability is a session report, not a successful execution test. target_required is not proof a tool will work.');
     } else if (['smoke','config','lu','restart'].includes(mode)) {
       const target = opts.target ? resolve(opts.target) : process.platform === 'win32' ? join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'notepad.exe') : required('target');
@@ -86,6 +101,16 @@ export async function run(mode, argv = process.argv.slice(2)) {
     } else throw new Error(`Unknown mode: ${mode}`);
     record({ type: 'summary', status: failures ? 'failed' : 'passed', failures });
     if (failures) process.exitCode = 1;
-  } catch (e) { record({ type: 'fatal', message: e.message }); process.exitCode = 1; console.error(e.message); }
-  finally { await client.close(); console.log('Full evidence:', file); }
+  } catch (e) {
+    record({ type: 'fatal', ...(opts.fullEvidence ? { message: e.message } : {}) });
+    process.exitCode = 1;
+    console.error('Doctor failed before completing the checks');
+  } finally {
+    try {
+      await client?.close();
+    } finally {
+      evidence.close();
+      console.log(opts.fullEvidence ? 'Full evidence:' : 'Evidence summary:', evidence.file);
+    }
+  }
 }

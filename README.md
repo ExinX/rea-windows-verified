@@ -125,11 +125,12 @@ and strings. They do not claim pseudocode/decompilation verification.
 WASM comparison passes complete inspection evidence as left/right with scope
 both; omitting --wasm-right compares the same artifact to itself.
 
-Full results are saved to unique JSONL files, including actual server identity;
-use `--output <directory>` to select a destination. Old logs are never overwritten.
-Inspect transcript stderr for provider diagnostics. Do not commit raw new runs
-without reviewing their contents. No environment values or API keys are logged
-by the runner itself. `--timeout <milliseconds>` controls each RPC deadline.
+Runs save JSONL summaries to `evidence/runs/`. Use `--output <directory>` to
+choose a summary destination. Summaries record the server version, tool names,
+and outcomes. Use `--full-evidence` to capture complete requests and responses,
+errors, and provider stderr under `~/.rea-evidence/`. The runner checks
+directory permissions before writing a transcript. Full evidence can contain
+sensitive target data. `--timeout <milliseconds>` controls each RPC deadline.
 
 ## Why this matters
 
