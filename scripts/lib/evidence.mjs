@@ -38,8 +38,9 @@ function privateDirectory() {
         stdio: 'pipe',
         windowsHide: true
       });
-    } catch {
-      throw new Error(`Cannot verify private evidence permissions for ${directory}`);
+    } catch (error) {
+      const detail = error.stderr?.toString().trim() || error.code || 'PowerShell failed';
+      throw new Error(`Cannot verify private evidence permissions for ${directory}: ${detail}`);
     }
   } else {
     mkdirSync(directory, { recursive: true, mode: 0o700 });

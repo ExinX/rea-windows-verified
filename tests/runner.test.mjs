@@ -68,7 +68,7 @@ test('full transcripts require opt-in and a private destination', t => {
 
   const result = run('--full-evidence');
   assert.equal(result.status, 1, result.stderr);
-  assert.match(result.stdout, /PASS: WASM/);
+  assert.match(result.stdout, /PASS: WASM/, result.stderr);
   const path = result.stdout.match(/^Full evidence: (.+)$/m)?.[1];
   assert.ok(path, result.stderr);
   t.after(() => unlinkSync(path));
