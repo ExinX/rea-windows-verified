@@ -16,10 +16,10 @@ $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
   $user, 'FullControl', $inheritance, 'None', 'Allow'))
 [void][IO.Directory]::CreateDirectory($directory, $acl)
 
-$item = Get-Item -LiteralPath $directory -Force
-$acl = Get-Acl -LiteralPath $directory
+$attributes = [IO.File]::GetAttributes($directory)
+$acl = [IO.Directory]::GetAccessControl($directory)
 $rules = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
-if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+if (($attributes -band [IO.FileAttributes]::ReparsePoint) -or
     !$acl.AreAccessRulesProtected -or $acl.GetOwner([Security.Principal.SecurityIdentifier]) -ne $user -or
     $rules.Count -ne 1 -or $rules[0].IdentityReference -ne $user -or
     $rules[0].AccessControlType -ne 'Allow' -or $rules[0].FileSystemRights -ne 'FullControl' -or

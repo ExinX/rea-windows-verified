@@ -45,11 +45,11 @@ function fixture(t) {
 
 test('default evidence summarizes a real run without persisting tool payloads', t => {
   const { output, run } = fixture(t);
-  const process = run('--output', output);
-  assert.equal(process.status, 1, process.stderr);
-  assert.match(process.stdout, /PASS: WASM/);
-  assert.match(process.stderr, /FAIL: Packet/);
-  assert.doesNotMatch(process.stdout + process.stderr, /fixture-private-/);
+  const result = run('--output', output);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stdout, /PASS: WASM/);
+  assert.match(result.stderr, /FAIL: Packet/);
+  assert.doesNotMatch(result.stdout + result.stderr, /fixture-private-/);
 
   const raw = readFileSync(join(output, readdirSync(output)[0]), 'utf8');
   assert.doesNotMatch(raw, /fixture-private-/);
@@ -80,8 +80,9 @@ test('full transcripts require opt-in and a private destination', t => {
   assert.doesNotMatch(result.stdout + result.stderr, /fixture-private-/);
   if (process.platform === 'win32') {
     const script = `
+      $ErrorActionPreference = 'Stop'
       $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
-      $acl = Get-Acl -LiteralPath $env:REA_TEST_EVIDENCE_FILE
+      $acl = [IO.File]::GetAccessControl($env:REA_TEST_EVIDENCE_FILE)
       $rules = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
       if ($rules.Count -ne 1 -or $rules[0].IdentityReference -ne $user -or
           $rules[0].AccessControlType -ne 'Allow') { exit 1 }
